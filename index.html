@@ -15,13 +15,16 @@ body.live section{margin:8px;padding:10px}
 body.live #scan{padding:11px}
 #quick{margin-bottom:8px}#quick button{flex:1}
 dialog{border:none;border-radius:20px;width:min(92%,440px);color:#103757;padding:20px}dialog::backdrop{background:#10273abb}textarea{width:100%;font:18px monospace;padding:12px;border:1px solid #aac2d0;border-radius:12px}dialog button{margin-top:8px}article strong button{display:block;font-size:13px;padding:8px;margin-top:5px;color:#155d66}#err{color:#a53617}#pending{color:#99470f}</style>
-<header><h1>Inventaire véhicule · V5</h1><div><span><b id="refs">0</b> réf.</span><span><b id="total">0</b> pièces</span></div></header>
+<header><h1>Inventaire véhicule · V7</h1><div><span><b id="refs">0</b> réf.</span><span><b id="total">0</b> pièces</span></div></header>
 <section><div id="target" hidden><video muted playsinline hidden></video></div><div id="tools" hidden><button id="normal" class="on">1×</button><button id="zoom">Loupe 2×</button><button id="light" hidden>Lampe</button></div><button class="main" id="scan">▣　Scanner les QR codes</button><p role="status" id="msg">Un scan ajoute une pièce. Pour un lot, touche la quantité après le scan.</p><div id="quick" hidden><button id="more">+ 1</button><button id="amount">Total</button></div>
-<button id="photo">Lire une photo du QR</button><input id="pic" type="file" accept="image/*" hidden>
+<button id="photo">Lire une photo · QR ou texte</button><input id="pic" type="file" accept="image/*" hidden>
 <details><summary>Saisie manuelle</summary><form><input id="ref" placeholder="Référence" required maxlength="40"><input id="q" aria-label="Quantité" type="number" inputmode="numeric" min="1" max="999999" required value="1"><button>Ajouter</button></form></details><small id="save"></small></section>
 <section><input placeholder="Rechercher une référence" id="find" type="search"><small id="pending"></small><article></article><small>Touche le nombre entre − et + pour modifier le total.</small></section>
+<section><button class="main" id="importStock">Restaurer depuis Excel</button><input id="fileStock" type="file" accept=".xlsx" hidden><button style="width:100%;margin-top:8px" id="previous" hidden>Revoir la copie locale</button><small>La restauration remplace les quantités. Exporte régulièrement ton fichier dans Fichiers ou iCloud Drive.</small></section>
+<dialog id="preview"><strong>Vérifier avant de restaurer</strong><p style="white-space:pre-line" id="compare"></p><small style="overflow-wrap:anywhere" id="examples"></small><p>Les quantités ne seront pas additionnées. Une seule copie locale est conservée, renouvelée à chaque remplacement.</p><button class="main" id="apply"></button><button id="cancelImport">Annuler</button></dialog>
 <button id="reset">Nouvel inventaire</button><footer><button id="undo">↶ Annuler</button><button class="main" id="excel">Exporter Excel ↓</button></footer>
-<dialog id="series"><strong id="titleSN"></strong><p>Un numéro par ligne. Tu peux compléter la liste plus tard.</p><textarea id="numbers" rows="5" placeholder="Ex. 2L100577" autocorrect="off" spellcheck="false" autocapitalize="off"></textarea><small id="countSN"></small><small id="err" role="alert"></small><button class="main" id="keep">Enregistrer</button><div><button id="cancelSN">Annuler</button><button id="clearSN">Sans série</button></div></dialog><script src="reader.js"></script><script src="xlsx.mini.min.js"></script><script>
+<dialog id="series"><strong id="titleSN"></strong><p>Un numéro par ligne. Tu peux compléter la liste plus tard.</p><textarea id="numbers" rows="5" placeholder="Ex. 2L100577" autocorrect="off" spellcheck="false" autocapitalize="off"></textarea><small id="countSN"></small><small id="err" role="alert"></small><button class="main" id="keep">Enregistrer</button><div><button id="cancelSN">Annuler</button><button id="clearSN">Sans série</button></div></dialog><dialog id="verify"><strong>Vérifie la référence imprimée</strong><img id="proof" alt="Étiquette" style="width:100%;max-height:40svh;object-fit:contain"><p>Compare les chiffres entre les étoiles. Corrige si nécessaire.</p><input id="candidate" inputmode="numeric" maxlength="9" placeholder="8 ou 9 chiffres"><button id="accept" class="main">Ajouter 1 pièce</button><button id="reject">Annuler</button></dialog>
+<script src="tesseract.min.js"></script><script src="ocr.js"></script><script src="reader.js"></script><script src="xlsx.mini.min.js"></script><script>
 const $=s=>document.querySelector(s),say=t=>$('#msg').textContent=t,key='veh-stock-1',v=$('video'),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true})
 let rows=[],historyList=[],cam=null,lock='',last='',hits=0,audio,storageOK=true
 try{rows=JSON.parse(localStorage.getItem(key)||'[]')}catch{storageOK=false}
@@ -126,6 +129,21 @@ let r=await sample(v,w,h,size)
 if(!r && ++frame%3===0)r=await sample(v,w,h,size*.72,true)
 if(cam===s&&!dlg.open)detect(r)}}catch{stop();say('Lecture interrompue. Essaie une photo du QR.');return}
 if(cam===s)setTimeout(()=>v.requestVideoFrameCallback?v.requestVideoFrameCallback(()=>loop(s)):loop(s),55)}
+async function fallback(img){
+ say('QR illisible · Lecture du texte en cours…')
+ let ref=''
+ try{ref=await recognizeLabel(img)}catch{engine=null}
+ const d=$('#verify'),input=$('#candidate')
+ $('#proof').src=img.src;input.value=ref
+ say(ref?'Vérifie la référence avant de valider.':'Saisis la référence imprimée.')
+ await new Promise(done=>{
+ d.onclose=()=>{if(d.returnValue!=='ok')say('Lecture annulée.');$('#proof').removeAttribute('src');done()}
+ d.returnValue=''
+ $('#accept').onclick=()=>{if(!/^\d{8,9}$/.test(input.value))return alert('Vérifie les 8 ou 9 chiffres.');if(add(input.value,1))d.close('ok')}
+ $('#reject').onclick=()=>d.close('cancel')
+ d.showModal()
+ })
+}
 $('#photo').onclick=()=>{stop();$('#pic').click()}
 $('#pic').onchange=async e=>{
 let file=e.target.files[0];if(!file)return
@@ -136,7 +154,7 @@ let ratio=Math.min(1,3200/Math.max(w,h));canvas.width=Math.round(w*ratio);canvas
 let r=await read(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height)
 if(!r)r=await sample(img,w,h,Math.min(w,h,850))
 if(!r)r=await sample(img,w,h,Math.min(w,h)*.8,true)
-const item=parseQR(r);if(item){if(confirm('Ajouter une pièce '+item.ref+(item.sn?' · Série '+item.sn:'')+' ?'))countQR(item);else say('Photo annulée.')}else say('Centre un seul QR bien net ou saisis la référence.')
+const item=parseQR(r);if(item){if(confirm('Ajouter une pièce '+item.ref+(item.sn?' · Série '+item.sn:'')+' ?'))countQR(item);else say('Photo annulée.')}else if(!r)await fallback(img);else say('Format QR inconnu. Vérifie la référence manuellement.')
 }catch{say('Photo illisible. Essaie une autre photo ou la saisie manuelle.')}
 finally{URL.revokeObjectURL(url);e.target.value='';$('#scan').disabled=$('#photo').disabled=false}}
 function stop(){document.body.classList.remove('live');$('#target').hidden=$('#tools').hidden=true;torch=false;$('#light').classList.remove('on');cam?.getTracks().forEach(t=>t.stop());cam=null;v.srcObject=null;v.hidden=true;$('#scan').textContent='▣　Scanner les QR codes';hits=0}
@@ -150,6 +168,68 @@ if(caps.focusMode?.includes('continuous'))await track.applyConstraints({advanced
 v.srcObject=cam;v.hidden=false;await v.play();lock='';$('#scan').textContent='Arrêter le scan';say('Centre un QR. Attends le bip ou le cadre vert, puis passe au suivant.');loop(cam)}
 catch{stop();say('Caméra indisponible. Ouvre le site HTTPS dans Safari et autorise la caméra.')}finally{$('#scan').disabled=false}}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()})
+const backupKey=key+'-before-import',preview=$('#preview')
+function backupStatus(){try{$('#previous').hidden=!localStorage.getItem(backupKey)}catch{}}
+backupStatus()
+function summary(list){return list.length+' réf. · '+list.reduce((a,x)=>a+x[1],0)+' pièces · '+list.reduce((a,x)=>a+(x[2]?.length||0),0)+' séries'}
+function parseStock(bytes){
+ const wb=XLSX.read(bytes,{type:'array',cellFormula:true})
+ if(wb.SheetNames.length!==1)throw Error('Choisis un export Excel à un seul onglet.')
+ const sheet=wb.Sheets[wb.SheetNames[0]]
+ if(!sheet?.['!ref'])throw Error('Feuille vide.')
+ const end=XLSX.utils.decode_range(sheet['!ref']).e
+ if(end.r>50000||end.c>10)throw Error('Feuille trop grande ou format inattendu.')
+ const table=XLSX.utils.sheet_to_json(sheet,{header:1,raw:false,defval:'',blankrows:true})
+ const title=table.shift().map(x=>String(x).trim().toLowerCase()).join('|').replace(/\|+$/,'')
+ const old=title==='référence|quantité'
+ if(!old&&title!=='référence|numéro de série|quantité')throw Error('Colonnes non reconnues. Sélectionne le fichier .xlsx exporté par Inventaire.')
+ let map=new Map()
+ table.forEach((line,i)=>{
+ const values=line.map(x=>String(x).trim())
+ if(!values.some(Boolean))return
+ const fail=reason=>{throw Error('Ligne '+(i+2)+' — '+reason)}
+ const ref=values[0].toUpperCase(),sn=old?'':values[1],q=values[old?1:2]
+ if(values.slice(old?2:3).some(Boolean)||!/^[A-Z0-9][A-Z0-9._ /-]{0,39}$/.test(ref))fail('référence ou colonnes invalides')
+ for(let col of ['A','B','C']){let cell=sheet[col+(i+2)];if(cell?.f||cell?.t==='e')fail('formule ou cellule en erreur')}
+ if(!/^\d+$/.test(q)||+q<1||+q>999999||sn&&+q!==1)fail('quantité invalide ou différente de 1 pour une série')
+ let item=map.get(ref)||{n:0,codes:new Map()}
+ if(sn){if(item.codes.has(sn.toUpperCase()))fail('série en double pour '+ref);item.codes.set(sn.toUpperCase(),sn)}
+ item.n+=Number(q);if(item.n>999999)fail('quantité trop élevée')
+ map.set(ref,item)
+ })
+ if(!map.size)throw Error('Aucune pièce à restaurer.')
+ return Array.from(map,([r,x])=>x.codes.size?[r,x.n,[...x.codes.values()]]:[r,x.n])
+}
+function propose(next,label){
+ stop()
+ const before=JSON.stringify(rows)
+ $('#compare').textContent='Actuel · '+summary(rows)+'\n'+label+' · '+summary(next)
+ $('#examples').textContent=next.slice(0,6).map(([r,n])=>r+' × '+n).join('   /   ')
+ $('#apply').textContent=rows.length?'Remplacer l’inventaire':'Restaurer l’inventaire'
+ $('#apply').onclick=()=>{
+ if(!storageOK||before!==JSON.stringify(rows))return alert('Import bloqué. Vérifie la sauvegarde locale.')
+ if(rows.length&&!confirm('Remplacer le comptage actuel ? Une copie locale sera conservée avant le remplacement.'))return
+ try{
+ if(JSON.stringify(JSON.parse(localStorage.getItem(key)||'[]'))!==before)throw Error()
+ if(rows.length)localStorage.setItem(backupKey,before)
+ localStorage.setItem(key,JSON.stringify(next))
+ }catch{alert('Import interrompu. Vérifie le stockage ou recharge la page après avoir exporté ton inventaire.');return}
+ if(!rows.length)try{localStorage.setItem(backupKey,JSON.stringify(next))}catch{}
+ commit(next,'Inventaire restauré · '+summary(next));backupStatus();preview.close();window.scrollTo(0,0)
+ }
+ preview.showModal()
+}
+$('#previous').onclick=()=>{try{propose(JSON.parse(localStorage.getItem(backupKey)),'Copie locale')}catch{alert('Copie indisponible.')}}
+$('#importStock').onclick=()=>{stop();$('#fileStock').click()}
+$('#fileStock').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return
+ e.target.value=''
+ try{if(!/\.xlsx$/i.test(file.name)||file.size>15000000)throw Error('Choisis un fichier .xlsx de moins de 15 Mo.')
+ propose(parseStock(await file.arrayBuffer()),'Excel')}
+ catch(err){alert('Aucune modification. '+err.message)}
+}
+$('#cancelImport').onclick=()=>preview.close()
+
 $('#excel').onclick=async()=>{stop();if(missing()&&!confirm(missing()+' numéro(s) manquant(s). Exporter quand même ?'))return
 let wb=XLSX.utils.book_new(),data=[['Référence','Numéro de série','Quantité']]
 for(const [r,n,series] of rows){
