@@ -1,0 +1,152 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#103757"><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png"><title>Stock mobile</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:560px;background:#eff4f7;color:#103757;font:16px system-ui;padding-bottom:calc(95px + env(safe-area-inset-bottom))}header{background:#103757;color:white;padding:calc(19px + env(safe-area-inset-top)) 20px 24px;border-radius:0 0 25px 25px}h1{font-size:23px;margin:0 0 16px}b{font-size:24px;color:#52e2cd}section{margin:14px;padding:15px;background:white;border-radius:19px;box-shadow:0 3px 14px #15395409}div,form,footer{display:flex;align-items:center;gap:8px;justify-content:space-between}button,input{border:0;border-radius:12px;padding:13px 10px;font:600 16px system-ui;min-width:0;background:#e8f1f7;color:#103757;touch-action:manipulation}button:active{transform:scale(.97)}input{width:100%;background:#f5f8fa;border:1px solid #d5e0e7}button{cursor:pointer}button:disabled{opacity:.45}.main{width:100%;background:#39ddc3;padding:16px}video{width:100%;max-height:32vh;object-fit:contain;background:#10273a;border-radius:12px;margin-bottom:8px}p,small{font-size:14px;line-height:1.45}p{color:#17665f}footer{position:fixed;bottom:0;background:white;width:100%;max-width:560px;padding:12px 14px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -4px 20px #10375710}footer button{white-space:nowrap}article div{padding:10px 0;border-bottom:1px solid #edf2f6}article strong{flex:1;overflow-wrap:anywhere}article button{min-width:42px}#q{width:75px}#reset{display:block;margin:auto}summary{padding:12px 0;font-weight:600}small{display:block;margin-top:10px}
+
+[hidden]{display:none!important}
+#target{position:relative;width:min(100%,32svh);aspect-ratio:1;margin:0 auto 10px;overflow:hidden;border-radius:16px;background:#10273a}
+video{position:absolute;inset:0;height:100%;max-height:none;object-fit:cover;margin:0}
+#target:after{content:"";position:absolute;inset:15%;border:2px solid #fff;border-radius:15px;box-shadow:0 0 0 100vh #00152755}
+#target.ok:after{border:6px solid #39ddc3}
+#tools button{flex:1;padding:10px 4px}#tools{margin-bottom:8px}button.on{background:#103757;color:white}
+#msg{min-height:40px;margin:10px 0;font-weight:600}
+#photo{width:100%}#save{font-size:12px}
+body.live header{padding:10px 20px}body.live h1{display:none}
+body.live section{margin:8px;padding:10px}
+body.live #scan{padding:11px}
+#quick{margin-bottom:8px}#quick button{flex:1}
+dialog{border:none;border-radius:20px;width:min(92%,440px);color:#103757;padding:20px}dialog::backdrop{background:#10273abb}textarea{width:100%;font:18px monospace;padding:12px;border:1px solid #aac2d0;border-radius:12px}dialog button{margin-top:8px}article strong button{display:block;font-size:13px;padding:8px;margin-top:5px;color:#155d66}#err{color:#a53617}#pending{color:#99470f}</style>
+<header><h1>Inventaire véhicule · V4</h1><div><span><b id="refs">0</b> réf.</span><span><b id="total">0</b> pièces</span></div></header>
+<section><div id="target" hidden><video muted playsinline hidden></video></div><div id="tools" hidden><button id="normal" class="on">1×</button><button id="zoom">Loupe 2×</button><button id="light" hidden>Lampe</button></div><button class="main" id="scan">▣　Scanner les QR codes</button><p role="status" id="msg">Un scan ajoute une pièce. Pour un lot, touche la quantité après le scan.</p><div id="quick" hidden><button id="more">+ 1</button><button id="amount">Total</button></div>
+<button id="photo">Lire une photo du QR</button><input id="pic" type="file" accept="image/*" hidden>
+<details><summary>Saisie manuelle</summary><form><input id="ref" placeholder="Référence" required maxlength="40"><input id="q" aria-label="Quantité" type="number" inputmode="numeric" min="1" max="999999" required value="1"><button>Ajouter</button></form></details><small id="save"></small></section>
+<section><input placeholder="Rechercher une référence" id="find" type="search"><small id="pending"></small><article></article><small>Touche le nombre entre − et + pour modifier le total.</small></section>
+<button id="reset">Nouvel inventaire</button><footer><button id="undo">↶ Annuler</button><button class="main" id="excel">Exporter Excel ↓</button></footer>
+<dialog id="series"><strong id="titleSN"></strong><p>Un numéro par ligne. Tu peux compléter la liste plus tard.</p><textarea id="numbers" rows="5" placeholder="Ex. 2L100577" autocorrect="off" spellcheck="false" autocapitalize="off"></textarea><small id="countSN"></small><small id="err" role="alert"></small><button class="main" id="keep">Enregistrer</button><div><button id="cancelSN">Annuler</button><button id="clearSN">Sans série</button></div></dialog><script src="reader.js"></script><script src="xlsx.mini.min.js"></script><script>
+const $=s=>document.querySelector(s),say=t=>$('#msg').textContent=t,key='veh-stock-1',v=$('video'),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true})
+let rows=[],historyList=[],cam=null,lock='',last='',hits=0,audio,storageOK=true
+try{rows=JSON.parse(localStorage.getItem(key)||'[]')}catch{storageOK=false}
+function showTime(){try{let when=localStorage.getItem('veh-time');if(when)$('#save').textContent='Sauvegarde locale · '+when}catch{}}
+showTime()
+
+const dlg=$('#series'),field=$('#numbers')
+function missing(){return rows.reduce((a,[r,n,s])=>a+(s?n-s.length:0),0)}
+function editSN(r,n,s){
+ $('#titleSN').textContent='Réf. '+r+' · '+n+' pièce(s)'
+ field.value=(s||[]).join('\n')
+ const list=()=>field.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)
+ field.oninput=()=>{$('#countSN').textContent=list().length+' / '+n+' renseigné(s)';$('#err').textContent=''}
+ field.oninput()
+ function saveSN(values){
+ let next=rows.map(row=>row[0]===r?(values?[r,n,values]:[r,n]):row)
+ commit(next,r+' · '+(values?values.length+' série(s) enregistrée(s)':'Suivi retiré'));dlg.close()}
+ $('#keep').onclick=()=>{
+ let values=list()
+ if(values.length>n){$('#err').textContent='Trop de numéros. Vérifie la quantité.';return}
+ if(new Set(values.map(x=>x.toUpperCase())).size!==values.length){$('#err').textContent='Numéro en double pour cette référence.';return}
+ saveSN(values)}
+ $('#clearSN').onclick=()=>{if(!(s?.length||field.value)||confirm('Supprimer les séries de cette référence ?'))saveSN(null)}
+ $('#cancelSN').onclick=()=>dlg.close()
+ dlg.showModal();field.focus();field.setSelectionRange(field.value.length,field.value.length)}
+function draw(){
+$('#pending').textContent=missing()?missing()+' numéro(s) de série à compléter':''
+
+$('#quick').hidden=!rows.length
+if(rows.length){$('#more').textContent=rows[0][0]+'  +1';$('#amount').textContent='Total · '+rows[0][1]}
+
+$('#refs').textContent=rows.length;$('#total').textContent=rows.reduce((s,r)=>s+r[1],0)
+$('#undo').disabled=!historyList.length;$('#excel').disabled=!rows.length
+let a=$('article');a.replaceChildren()
+for(let [r,n,s] of rows){
+if(!r.includes($('#find').value.trim().toUpperCase()))continue
+let d=document.createElement('div');d.innerHTML='<strong></strong><button>−</button><button></button><button>+</button>';let [label,m,num,p]=d.children;label.textContent=r;num.textContent=n
+m.onclick=()=>change(r,n-1);p.onclick=()=>change(r,n+1);num.onclick=()=>{let x=prompt('Quantité totale pour '+r+' (0 pour retirer)',n);if(x!==null && x.trim())change(r,Number(x))}
+let btn=document.createElement('button');btn.textContent=s?'Série '+s.length+'/'+n:'+ Série';btn.onclick=()=>editSN(r,n,s);if(s&&s.length<n)btn.style.background='#ffebc9';label.append(btn)
+a.append(d)}
+if(!a.children.length)a.innerHTML='<p>'+(rows.length?'Aucun résultat':'Aucune pièce comptée')+'</p>'
+}
+function commit(next,t,back=false){
+if(!back){historyList.push(rows);if(historyList.length>50)historyList.shift()}
+rows=next;try{if(!storageOK)throw Error();localStorage.setItem(key,JSON.stringify(rows));localStorage.setItem('veh-time',new Date().toLocaleString('fr-FR'));showTime()}catch{$('#save').textContent='⚠ Sauvegarde impossible. Exporte avant de fermer.'}
+$('#find').value='';draw();say(t)}
+function change(r,n){
+if(!Number.isInteger(n)||n<0||n>999999)return alert('Quantité entière attendue de 0 à 999999.')
+if(!n&&!confirm('Retirer '+r+' ?'))return
+let series=rows.find(x=>x[0]===r)?.[2]
+if(n&&series?.length>n)return alert('Retire d’abord le numéro concerné dans Série.')
+let rest=rows.filter(x=>x[0]!==r);commit(n?[series?[r,n,series]:[r,n],...rest]:rest,r+' · Total '+n);return true}
+function add(r,n){return change(r,(rows.find(x=>x[0]===r)?.[1]||0)+n)}
+$('form').onsubmit=e=>{e.preventDefault();let r=$('#ref').value.trim().toUpperCase().replace(/^\*|\*$/g,'');if(!/^[A-Z0-9][A-Z0-9._ /-]*$/.test(r))return alert('Vérifie la référence.');if(add(r,+$('#q').value))e.target.reset()}
+$('#find').oninput=()=>{draw();$('#quick').hidden=true};$('#undo').onclick=()=>commit(historyList.pop(),'Dernière opération annulée',true)
+$('#reset').onclick=()=>{stop();if(rows.length&&confirm('As-tu exporté ton fichier Excel ? Effacer le comptage actuel ?'))commit([],'Nouvel inventaire')}
+ZXingWASM.prepareZXingModule({overrides:{locateFile:()=>new URL('zxing_reader.wasm',location.href).href}})
+async function read(data,width,height){let codes=await ZXingWASM.readBarcodes({data,width,height},{formats:['QRCode']});return codes.length===1?codes[0].text.trim():''}
+function detect(r){
+if(!r){last='';hits=0;return}
+if(!/^\d{8,9}$/.test(r)){say('QR non reconnu. Utilise la saisie manuelle.');return}
+if(r===lock){last='';hits=0;return}
+hits=r===last?hits+1:1;last=r;if(hits<2)return
+lock=r;hits=0;if(!add(r,1))return
+say('✓ '+r+'  +1 · Total '+rows[0][1]+' — Même référence ? Touche +.')
+$('#target').classList.add('ok');setTimeout(()=>$('#target').classList.remove('ok'),350)
+if(audio && audio.state==='running'){let o=audio.createOscillator(),g=audio.createGain();g.gain.value=.08;o.frequency.value=880;o.connect(g);g.connect(audio.destination);o.start();o.stop(audio.currentTime+.11)}}
+
+$('#more').onclick=()=>add(rows[0][0],1)
+$('#amount').onclick=()=>$('article div button:nth-of-type(2)')?.click()
+let zoom=1,frame=0,torch=false
+function magnify(n){zoom=n;v.style.transform='scale('+n+')';$('#normal').classList.toggle('on',n===1);$('#zoom').classList.toggle('on',n===2)}
+$('#normal').onclick=()=>magnify(1);$('#zoom').onclick=()=>magnify(2)
+$('#light').onclick=async()=>{try{await cam.getVideoTracks()[0].applyConstraints({advanced:[{torch:!torch}]});torch=!torch;$('#light').classList.toggle('on',torch)}catch{say('Lampe indisponible sur cet appareil.')}}
+async function sample(src,w,h,size,enhance=false){
+let side=Math.min(2048,Math.round(size*(enhance?2:1)))
+if(canvas.width!==side||canvas.height!==side)canvas.width=canvas.height=side
+ctx.imageSmoothingQuality='high'
+ctx.drawImage(src,(w-size)/2,(h-size)/2,size,size,0,0,side,side)
+let pixels=ctx.getImageData(0,0,side,side).data
+if(enhance)for(let i=0;i<pixels.length;i+=4){let y=(pixels[i]+2*pixels[i+1]+pixels[i+2])/4;pixels[i]=pixels[i+1]=pixels[i+2]=128+1.65*(y-135)}
+return read(pixels,side,side)}
+async function loop(s){if(cam!==s)return
+try{if(v.readyState>=2){let w=v.videoWidth,h=v.videoHeight,size=Math.min(w,h)/zoom
+let r=await sample(v,w,h,size)
+if(!r && ++frame%3===0)r=await sample(v,w,h,size*.72,true)
+if(cam===s&&!dlg.open)detect(r)}}catch{stop();say('Lecture interrompue. Essaie une photo du QR.');return}
+if(cam===s)setTimeout(()=>v.requestVideoFrameCallback?v.requestVideoFrameCallback(()=>loop(s)):loop(s),55)}
+$('#photo').onclick=()=>{stop();$('#pic').click()}
+$('#pic').onchange=async e=>{
+let file=e.target.files[0];if(!file)return
+let url=URL.createObjectURL(file),img=new Image()
+$('#scan').disabled=$('#photo').disabled=true;say('Lecture de la photo…')
+try{img.src=url;await img.decode();let w=img.naturalWidth,h=img.naturalHeight
+let ratio=Math.min(1,3200/Math.max(w,h));canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);ctx.drawImage(img,0,0,canvas.width,canvas.height)
+let r=await read(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height)
+if(!r)r=await sample(img,w,h,Math.min(w,h,850))
+if(!r)r=await sample(img,w,h,Math.min(w,h)*.8,true)
+if(/^\d{8,9}$/.test(r)){if(confirm('Ajouter une pièce '+r+' ?'))add(r,1);else say('Photo annulée.')}else say('Centre un seul QR bien net ou saisis la référence.')
+}catch{say('Photo illisible. Essaie une autre photo ou la saisie manuelle.')}
+finally{URL.revokeObjectURL(url);e.target.value='';$('#scan').disabled=$('#photo').disabled=false}}
+function stop(){document.body.classList.remove('live');$('#target').hidden=$('#tools').hidden=true;torch=false;$('#light').classList.remove('on');cam?.getTracks().forEach(t=>t.stop());cam=null;v.srcObject=null;v.hidden=true;$('#scan').textContent='▣　Scanner les QR codes';hits=0}
+$('#scan').onclick=async()=>{if(cam){stop();say('Scan arrêté.');return}
+$('#scan').disabled=true
+try{try{audio??=new AudioContext();audio.resume()}catch{}
+cam=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});document.body.classList.add('live');window.scrollTo(0,0);$('#target').hidden=$('#tools').hidden=false;magnify(1)
+let track=cam.getVideoTracks()[0],caps=track.getCapabilities?.()||{}
+$('#light').hidden=!caps.torch
+if(caps.focusMode?.includes('continuous'))await track.applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(()=>{})
+v.srcObject=cam;v.hidden=false;await v.play();lock='';$('#scan').textContent='Arrêter le scan';say('Centre un QR. Attends le bip ou le cadre vert, puis passe au suivant.');loop(cam)}
+catch{stop();say('Caméra indisponible. Ouvre le site HTTPS dans Safari et autorise la caméra.')}finally{$('#scan').disabled=false}}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()})
+$('#excel').onclick=async()=>{stop();if(missing()&&!confirm(missing()+' numéro(s) manquant(s). Exporter quand même ?'))return
+let wb=XLSX.utils.book_new(),data=[['Référence','Numéro de série','Quantité']]
+for(const [r,n,series] of rows){
+ const codes=series||[]
+ for(const code of codes)data.push([r,code,1])
+ if(n>codes.length)data.push([r,null,n-codes.length])
+}
+let ws=XLSX.utils.aoa_to_sheet(data)
+ws['!cols']=[{wch:28},{wch:32},{wch:14}]
+ws['!autofilter']={ref:ws['!ref']}
+XLSX.utils.book_append_sheet(wb,ws,'Inventaire')
+let f=new File([XLSX.write(wb,{bookType:'xlsx',type:'array'})],'Inventaire_'+new Date().toLocaleDateString('fr-FR').replaceAll('/','-')+'.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+try{if(navigator.canShare?.({files:[f]}))return await navigator.share({files:[f]})}catch(e){if(e.name==='AbortError')return}
+let a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+draw();if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>$('#save').textContent='Mode hors ligne indisponible')
+</script></html>
